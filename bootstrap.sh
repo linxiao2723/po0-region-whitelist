@@ -5,6 +5,14 @@ REPO="${PO0_REPO:-linxiao2723/po0-region-whitelist}"
 BRANCH="${PO0_BRANCH:-main}"
 DEST="${PO0_DEST:-/opt/po0-region-whitelist}"
 ARCHIVE_URL="https://github.com/${REPO}/archive/refs/heads/${BRANCH}.tar.gz"
+PROXY_URL="${PO0_HTTP_PROXY:-${https_proxy:-${HTTPS_PROXY:-}}}"
+
+if [[ -n "${PROXY_URL}" ]]; then
+  export http_proxy="${PROXY_URL}"
+  export https_proxy="${PROXY_URL}"
+  export HTTP_PROXY="${PROXY_URL}"
+  export HTTPS_PROXY="${PROXY_URL}"
+fi
 
 command -v curl >/dev/null 2>&1 || {
   echo "curl is required." >&2
@@ -34,5 +42,13 @@ if [[ "${EUID}" -eq 0 ]]; then
 else
   sudo mkdir -p "${DEST}"
   sudo cp -a "${SOURCE_DIR}"/. "${DEST}"/
+  if [[ -n "${PROXY_URL}" ]]; then
+    exec sudo env \
+      http_proxy="${PROXY_URL}" \
+      https_proxy="${PROXY_URL}" \
+      HTTP_PROXY="${PROXY_URL}" \
+      HTTPS_PROXY="${PROXY_URL}" \
+      bash "${DEST}/install.sh" apply "$@"
+  fi
   exec sudo bash "${DEST}/install.sh" apply "$@"
 fi

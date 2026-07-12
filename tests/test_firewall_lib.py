@@ -8,6 +8,7 @@ ROOT = Path(__file__).resolve().parents[1]
 FIXTURES = ROOT / "tests" / "fixtures"
 TOOL = ROOT / "tools" / "region_tool.py"
 INSTALL_SH = ROOT / "install.sh"
+BOOTSTRAP_SH = ROOT / "bootstrap.sh"
 FIREWALL_LIB = ROOT / "tools" / "firewall_lib.sh"
 
 
@@ -188,6 +189,14 @@ class FirewallLibTests(unittest.TestCase):
         self.assertIn("done < \"${PO0_CUSTOM_ALLOW_FILE}\"", script)
         self.assertIn("systemctl enable", script)
         self.assertNotIn("eval ", script)
+
+    def test_bootstrap_propagates_http_proxy_through_sudo(self):
+        script = BOOTSTRAP_SH.read_text(encoding="utf-8")
+
+        self.assertIn("PO0_HTTP_PROXY", script)
+        self.assertIn("export HTTPS_PROXY=", script)
+        self.assertIn("sudo env", script)
+        self.assertIn("HTTPS_PROXY=\"${PROXY_URL}\"", script)
 
 
 if __name__ == "__main__":

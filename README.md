@@ -6,16 +6,65 @@
 
 ## Debian 12 一键安装
 
+普通网络环境：
+
 ```bash
 bash <(curl -fsSL https://raw.githubusercontent.com/linxiao2723/po0-region-whitelist/main/bootstrap.sh)
 ```
 
 脚本会把完整项目安装到 `/opt/po0-region-whitelist`，然后进入省/市、自定义 IP/CIDR 的交互选择。
 
+### po0 封禁出站 80/443
+
+po0 默认封禁常用端口时，直连 GitHub 的 `curl` 无法工作，需要先让下载过程走一个未被封禁端口上的 HTTP 代理：
+
+```bash
+PROXY='http://用户名:密码@代理IP:代理端口'
+export http_proxy="${PROXY}"
+export https_proxy="${PROXY}"
+export HTTP_PROXY="${PROXY}"
+export HTTPS_PROXY="${PROXY}"
+export PO0_HTTP_PROXY="${PROXY}"
+
+bash <(curl -fsSL https://raw.githubusercontent.com/linxiao2723/po0-region-whitelist/main/bootstrap.sh)
+```
+
+`bootstrap.sh` 会继续把该代理传给 root 安装过程，因此依赖安装时的 `apt` 也可以通过同一个代理访问软件源。
+
+完成后如需取消当前 Shell 的代理：
+
+```bash
+unset http_proxy https_proxy HTTP_PROXY HTTPS_PROXY PO0_HTTP_PROXY
+```
+
+如果代理不需要账号密码：
+
+```bash
+PROXY='http://代理IP:代理端口'
+```
+
 同时限制转发流量：
 
 ```bash
 bash <(curl -fsSL https://raw.githubusercontent.com/linxiao2723/po0-region-whitelist/main/bootstrap.sh) --with-forward
+```
+
+### 完全离线安装
+
+在能访问 GitHub 的电脑下载 Release 中的 `tar.gz`，然后通过 SSH/SCP 上传到 po0：
+
+```bash
+scp po0-region-whitelist-v1.0.1.tar.gz root@PO0_IP:/root/
+```
+
+在 po0 上解压运行：
+
+```bash
+cd /root
+tar -xzf po0-region-whitelist-v1.0.1.tar.gz
+cd po0-region-whitelist
+sudo bash install.sh dry-run
+sudo bash install.sh apply
 ```
 
 ## 文件
