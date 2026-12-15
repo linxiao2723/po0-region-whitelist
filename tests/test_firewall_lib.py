@@ -89,7 +89,7 @@ class FirewallLibTests(unittest.TestCase):
         self.assertIn("add po0_region_whitelist_next 198.51.100.88/32", result.stdout)
         self.assertIn("add po0_region_whitelist_next 203.0.113.0/24", result.stdout)
 
-    def test_render_iptables_defaults_to_input_only(self):
+    def test_default_filters_tcp_forward_without_bypassing_other_rules(self):
         result = run_tool("render-iptables")
 
         self.assertEqual(result.returncode, 0, result.stderr)
@@ -104,16 +104,29 @@ class FirewallLibTests(unittest.TestCase):
             result.stdout,
         )
         self.assertNotIn("iptables -I FORWARD 1 -j PO0_REGION_WHITELIST", result.stdout)
+        inserted = [line for line in result.stdout.splitlines() if "-I FORWARD " in line]
+        self.assertEqual(len(inserted), 1)
+        self.assertIn("-t mangle -I FORWARD 1 -p tcp", inserted[0])
+        self.assertIn("! --ctstate ESTABLISHED,RELATED", inserted[0])
+        self.assertIn("! --match-set po0_region_whitelist src", inserted[0])
+        self.assertIn("-j DROP", inserted[0])
+        self.assertNotIn("ACCEPT", inserted[0])
 
-    def test_render_iptables_with_forward_flag_inserts_forward_jump(self):
+    def test_all_forward_includes_udp_and_removes_tcp_only_rule(self):
         result = run_tool("render-iptables", "--include-forward")
 
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertIn(
-            "iptables -C FORWARD -j PO0_REGION_WHITELIST 2>/dev/null || "
-            "iptables -I FORWARD 1 -j PO0_REGION_WHITELIST",
-            result.stdout,
-        )
+        self.assertIn("-I FORWARD 1 -m conntrack", result.stdout)
+        self.assertIn("po0-fwd-all -j DROP", result.stdout)
+        self.assertIn("-D FORWARD -p tcp", result.stdout)
+
+    def test_input_only_removes_both_forward_modes(self):
+        result = run_tool("render-apply", "--no-forward", "990100")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertNotIn("-I FORWARD", result.stdout)
+        self.assertIn("-I INPUT", result.stdout)
+        self.assertIn("-t mangle -D FORWARD -p tcp", result.stdout)
+        self.assertIn("-t mangle -D FORWARD -m conntrack", result.stdout)
 
     def test_render_apply_outputs_shell_script_for_dry_run(self):
         result = run_tool("render-apply", "990100")

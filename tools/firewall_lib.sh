@@ -7,7 +7,7 @@ REGIONS_JSON="${REGIONS_JSON:-${PO0_ROOT}/data/regions.json}"
 DATA_DIR="${DATA_DIR:-${PO0_ROOT}/data}"
 PO0_CHAIN_NAME="PO0_REGION_WHITELIST"
 PO0_SET_NAME="po0_region_whitelist"
-PO0_INCLUDE_FORWARD="${PO0_INCLUDE_FORWARD:-0}"
+PO0_INCLUDE_FORWARD="${PO0_INCLUDE_FORWARD:-tcp}"
 PO0_PERSIST="${PO0_PERSIST:-1}"
 PO0_STATE_DIR="${PO0_STATE_DIR:-/var/lib/po0_region_whitelist}"
 PO0_RESTORE_SCRIPT="${PO0_STATE_DIR}/restore.sh"
@@ -69,7 +69,7 @@ po0_collect_cidrs() {
 }
 
 po0_normalize_network() {
-  po0_region_tool normalize-network "$1"
+  po0_region_tool normalize-network -- "$1"
 }
 
 po0_custom_allow_entries() {
@@ -129,31 +129,25 @@ po0_render_base_ipset_restore() {
   fi
 }
 
-po0_render_iptables_commands() {
-  if po0_bool_is_true "${PO0_INCLUDE_FORWARD}"; then
-    po0_region_tool render-iptables --include-forward
+po0_forward_flag() {
+  if [[ "${PO0_INCLUDE_FORWARD}" == tcp ]]; then
+    echo --tcp-forward
+  elif po0_bool_is_true "${PO0_INCLUDE_FORWARD}"; then
+    echo --with-forward
   else
-    po0_region_tool render-iptables
+    echo --no-forward
   fi
+}
+
+po0_render_iptables_commands() {
+  po0_region_tool render-iptables "$(po0_forward_flag)"
 }
 
 po0_render_apply_commands() {
   local client_ip="${1:-}"
   shift || true
   po0_build_allow_args
-  if po0_bool_is_true "${PO0_INCLUDE_FORWARD}"; then
-    if [[ -n "${client_ip}" ]]; then
-      po0_region_tool render-apply --include-forward --client-ip "${client_ip}" "${PO0_ALLOW_ARGS[@]}" "$@"
-    else
-      po0_region_tool render-apply --include-forward "${PO0_ALLOW_ARGS[@]}" "$@"
-    fi
-  else
-    if [[ -n "${client_ip}" ]]; then
-      po0_region_tool render-apply --client-ip "${client_ip}" "${PO0_ALLOW_ARGS[@]}" "$@"
-    else
-      po0_region_tool render-apply "${PO0_ALLOW_ARGS[@]}" "$@"
-    fi
-  fi
+  po0_region_tool render-apply "$(po0_forward_flag)" --client-ip "${client_ip}" "${PO0_ALLOW_ARGS[@]}" "$@"
 }
 
 po0_render_clear_commands() {
@@ -198,6 +192,10 @@ po0_require_commands() {
     fi
   done
   if [[ "${missing}" -ne 0 ]]; then
+    if ! po0_bool_is_true "${PO0_AUTO_INSTALL:-1}"; then
+      echo "已关闭自动联网安装。请离线安装 iptables、ipset，或配置可用软件源后设置 PO0_AUTO_INSTALL=1。" >&2
+      exit 1
+    fi
     po0_install_dependencies || {
       echo "自动安装失败，请检查系统软件源后重试。" >&2
       exit 1
@@ -356,7 +354,8 @@ po0_apply_rules() {
   shift || true
 
   po0_apply_runtime_rules "${client_ip}" "$@"
-  po0_enable_persistence "${client_ip}" "$@" || true
+  echo "运行时规则已应用。" >&2
+  po0_enable_persistence "${client_ip}" "$@"
 }
 
 po0_add_custom_allow() {
@@ -404,7 +403,7 @@ po0_remove_custom_allow() {
 }
 
 po0_list_custom_allow() {
-  echo "== custom allow IP/CIDR =="
+  echo "== 自定义放行 IPv4 / CIDR =="
   if [[ -s "${PO0_CUSTOM_ALLOW_FILE}" ]]; then
     cat "${PO0_CUSTOM_ALLOW_FILE}"
   else
