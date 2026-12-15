@@ -6,6 +6,11 @@ from __future__ import annotations
 import argparse
 import ipaddress
 import json
+import os
+import re
+import shutil
+import sys
+import unicodedata
 from pathlib import Path
 
 
@@ -132,7 +137,10 @@ def collect_cidrs(metadata: dict, data_dir: Path, codes: list[str]) -> list[str]
 
 
 def normalize_network(value: str) -> str:
-    network = ipaddress.ip_network(value.strip(), strict=False)
+    try:
+        network = ipaddress.ip_network(value.strip(), strict=False)
+    except ValueError:
+        raise SystemExit(f"无效的 IPv4 或 CIDR：{value}") from None
     if network.version != 4:
         raise SystemExit(f"Only IPv4 is supported: {value}")
     return str(network)
@@ -152,12 +160,9 @@ def render_ipset_restore(
         f"create {STAGING_SET_NAME} hash:net family inet -exist",
         f"flush {STAGING_SET_NAME}",
     ]
-    for cidr in cidrs:
+    extra = ([client_ip] if client_ip else []) + (allow_ips or [])
+    for cidr in dict.fromkeys([*cidrs, *normalize_networks(extra)]):
         lines.append(f"add {STAGING_SET_NAME} {cidr}")
-    if client_ip:
-        lines.append(f"add {STAGING_SET_NAME} {normalize_network(client_ip)}")
-    for allow_ip in normalize_networks(allow_ips or []):
-        lines.append(f"add {STAGING_SET_NAME} {allow_ip}")
     lines.extend(
         [
             f"swap {STAGING_SET_NAME} {SET_NAME}",
@@ -229,22 +234,48 @@ def print_rows(rows: list[tuple[int, str, str]]) -> None:
         print(f"{index}\t{code}\t{name}")
 
 
+def show_grid(rows: list[tuple[int, str, str]]) -> None:
+    def width(text: str) -> int:
+        return sum(2 if unicodedata.east_asian_width(c) in "WF" else 1 for c in text)
+
+    color = sys.stdout.isatty() and os.getenv("TERM", "dumb") != "dumb" and not os.getenv("NO_COLOR")
+    accent, reset = ("\033[1;36m", "\033[0m") if color else ("", "")
+    cell = max(width(name) for _, _, name in rows) + 7
+    columns = max(1, min(4, (shutil.get_terminal_size().columns - 2) // cell))
+    for start in range(0, len(rows), columns):
+        cells = [
+            f"{accent}{index:>2}.{reset} {name}" + " " * (cell - 4 - width(name))
+            for index, _, name in rows[start : start + columns]
+        ]
+        print("  " + "".join(cells).rstrip())
+
+
 def show_provinces(metadata: dict) -> None:
-    print("可选省份：")
-    for index, _code, name in list_provinces(metadata):
-        print(f"{index}.{name}")
+    print("  可选省份：")
+    show_grid(list_provinces(metadata))
 
 
 def show_cities(metadata: dict, province_selector: str) -> None:
     province = resolve_province(metadata, province_selector)
-    print(f"{province['name']} 可选城市：")
-    print("0.全市" if str(province["name"]).endswith("市") else "0.全省")
+    print(f"  {province['name']} 可选城市：")
     cities = list_cities(metadata, str(province["code"]))
-    if not cities:
-        print("   该地区暂无市级细分，请选择全省。")
-        return
-    for index, _code, name in cities:
-        print(f"{index}.{name}")
+    whole = "全市" if str(province["name"]).endswith("市") else "全省"
+    show_grid([(0, str(province["code"]), whole), *cities])
+
+
+def resolve_selection(metadata: dict, text: str, province: str | None) -> None:
+    """Emit complete, de-duplicated selections only after every token resolves."""
+    tokens = re.findall(r"[^\s,，、]+", text)
+    if not tokens:
+        raise SystemExit("请输入编号或地区名称。")
+    if province is None:
+        regions = [resolve_province(metadata, token) for token in tokens]
+    elif len(tokens) == 1 and tokens[0] in {"0", "全省", "全市"}:
+        regions = [find_province(metadata, province)]
+    else:
+        regions = [resolve_city(metadata, province, token) for token in tokens]
+    for code, region in {r["code"]: r for r in regions}.items():
+        print(f"{code}\t{region['name']}\t{len(region.get('cities', []))}")
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -268,6 +299,10 @@ def build_parser() -> argparse.ArgumentParser:
     resolve_city_parser = subparsers.add_parser("resolve-city")
     resolve_city_parser.add_argument("province_selector")
     resolve_city_parser.add_argument("city_selector")
+
+    selection = subparsers.add_parser("resolve-selection")
+    selection.add_argument("--province")
+    selection.add_argument("text")
 
     cidrs = subparsers.add_parser("collect-cidrs")
     cidrs.add_argument("codes", nargs="+")
@@ -309,6 +344,8 @@ def main() -> int:
         print(resolve_province(metadata, args.selector)["code"])
     elif args.command == "resolve-city":
         print(resolve_city(metadata, args.province_selector, args.city_selector)["code"])
+    elif args.command == "resolve-selection":
+        resolve_selection(metadata, args.text, args.province)
     elif args.command == "collect-cidrs":
         print("\n".join(collect_cidrs(metadata, args.data_dir, args.codes)))
     elif args.command == "render-ipset-restore":

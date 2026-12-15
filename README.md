@@ -1,76 +1,108 @@
-# po0 省/市白名单一键脚本
+# po0 地区白名单
 
-这个项目用于在 po0 服务器上按中国地区 IP 段限制入站访问：只有交互选择的省份或城市可以访问服务器，其他来源访问任意端口都会被拒绝。
+在 SSH 里按省市放行 IPv4 入站连接，也可以单独添加 IP 或 CIDR。默认只管理 `INPUT`；按 `F` 可把 `FORWARD` 转发流量纳入下一次配置。所有地区网段都随包提供。
 
-默认情况下，脚本只托管 `INPUT` 链；如果你希望连端口转发一起受限，可以在执行时加上 `--with-forward`，让 `FORWARD` 链一起进入白名单控制。
+```text
+  po0  /  地区白名单  /  IPv4
+  ──────────────────────────────────────
+  规则范围  仅入站 INPUT
+  开机恢复  开
 
-## Debian 12 一键安装
+  ◆  地区规则
+  [1] 预览配置      [2] 应用配置
+  [3] 查看状态
 
-普通网络环境：
+  ◆  自定义放行
+  [4] 查看列表
+  [5] 添加 IP       [6] 移除 IP
 
-```bash
-bash <(curl -fsSL https://raw.githubusercontent.com/linxiao2723/po0-region-whitelist/main/bootstrap.sh)
+  ◆  本次配置选项
+  [F] 切换转发      [P] 切换开机恢复
+
+  ──────────────────────────────────────
+  [C] 清除规则    [H] 帮助    [0] 退出
+  › 选择操作：
 ```
 
-脚本会把完整项目安装到 `/opt/po0-region-whitelist`，然后进入省/市、自定义 IP/CIDR 的交互选择。
+## po0：通过非标 HTTPS 端口安装
 
-### po0 封禁出站 80/443
+适用于不能直连 GitHub、但可连接自有 HTTPS 文件站的服务器。安装时需要 Bash、curl、tar、Python 3；实际应用规则还需要 `iptables` 和 `ipset`，开机恢复使用 `systemd`。以下以 Debian 12 为例。
 
-po0 默认封禁常用端口时，直连 GitHub 的 `curl` 无法工作，需要先让下载过程走一个未被封禁端口上的 HTTP 代理：
-
-```bash
-PROXY='http://用户名:密码@代理IP:代理端口'
-export http_proxy="${PROXY}"
-export https_proxy="${PROXY}"
-export HTTP_PROXY="${PROXY}"
-export HTTPS_PROXY="${PROXY}"
-export PO0_HTTP_PROXY="${PROXY}"
-
-bash <(curl -fsSL https://raw.githubusercontent.com/linxiao2723/po0-region-whitelist/main/bootstrap.sh)
-```
-
-`bootstrap.sh` 会继续把该代理传给 root 安装过程，因此依赖安装时的 `apt` 也可以通过同一个代理访问软件源。
-
-完成后如需取消当前 Shell 的代理：
+**在可联网电脑上**，把 `bootstrap.sh` 和 `po0-region-whitelist.tar.gz` 放到同一个 HTTPS 目录。已有配套文件可直接上传；从源码打包则在仓库根目录运行：
 
 ```bash
-unset http_proxy https_proxy HTTP_PROXY HTTPS_PROXY PO0_HTTP_PROXY
+mkdir -p dist
+git archive --format=tar.gz --prefix=po0-region-whitelist/ -o dist/po0-region-whitelist.tar.gz HEAD
+git show HEAD:bootstrap.sh > dist/bootstrap.sh
+(cd dist && sha256sum bootstrap.sh po0-region-whitelist.tar.gz > SHA256SUMS)
 ```
 
-如果代理不需要账号密码：
+**在 po0 上**，把第一行换成实际可访问的目录（含端口）。以下使用 root 运行：
 
 ```bash
-PROXY='http://代理IP:代理端口'
+export PO0_BASE_URL='https://files.example.com:10443/po0'
+curl -q -fsSL --max-redirs 0 --proto '=https' "${PO0_BASE_URL}/bootstrap.sh" -o bootstrap.sh &&
+  bash bootstrap.sh
 ```
 
-同时限制转发流量：
+启动脚本会从相同目录下载 `po0-region-whitelist.tar.gz`，安装到 `/opt/po0-region-whitelist` 后打开中文菜单。文件站应直接返回文件，不要跳转到 GitHub 或其他端口。再次打开菜单无需下载：
 
 ```bash
-bash <(curl -fsSL https://raw.githubusercontent.com/linxiao2723/po0-region-whitelist/main/bootstrap.sh) --with-forward
+bash /opt/po0-region-whitelist/quick_start.sh
 ```
 
-### 完全离线安装
+| 可选环境变量 | 用途 |
+| --- | --- |
+| `PO0_ARCHIVE_URL` | 指定压缩包完整 HTTPS 地址，优先于 `PO0_BASE_URL`，适合自定义文件名。 |
+| `PO0_SHA256` | 指定可信来源提供的压缩包 SHA-256，解压前核验，失败则停止。 |
+| `PO0_DEST` | 指定安装目录，默认 `/opt/po0-region-whitelist`。 |
+| `PO0_AUTO_INSTALL` | 自定义地址安装和直接打开菜单时默认 `0`，不访问系统软件源。已有可用软件源或代理时可设为 `1`，允许缺依赖时自动安装。 |
+| `NO_COLOR` | 设为 `1` 关闭彩色显示。 |
 
-在能访问 GitHub 的电脑下载 Release 中的 `tar.gz`，然后通过 SSH/SCP 上传到 po0：
+地址变量只影响项目文件下载。缺少 `iptables`、`ipset` 时请事先离线安装，或配置可用的软件源。`1` 预览和 `dry-run` 无需这两个命令。
+
+## 其他安装方式
+
+### 离线上传
+
+将本地包上传到服务器，SSH 端口不是 22 时在 `scp` 后加 `-P 端口`：
 
 ```bash
-scp po0-region-whitelist-v1.0.1.tar.gz root@PO0_IP:/root/
+scp po0-region-whitelist.tar.gz root@PO0_IP:/root/
 ```
 
-在 po0 上解压运行：
+在服务器执行：
 
 ```bash
 cd /root
-tar -xzf po0-region-whitelist-v1.0.1.tar.gz
+tar -xzf po0-region-whitelist.tar.gz
 cd po0-region-whitelist
-sudo bash install.sh dry-run
-sudo bash install.sh apply
+bash quick_start.sh
 ```
+
+### 直连 GitHub 或已有 HTTP 代理
+
+仅在可以访问 GitHub 时使用。需要代理可先执行 `export PO0_HTTP_PROXY='http://代理IP:端口'` 和 `export https_proxy="$PO0_HTTP_PROXY"`，让首次下载和后续安装都走代理。使用此方式时，请先取消之前的 `PO0_BASE_URL`、`PO0_ARCHIVE_URL` 和 `PO0_SHA256`。
+
+```bash
+bash <(curl -fsSL https://raw.githubusercontent.com/linxiao2723/po0-region-whitelist/main/bootstrap.sh)
+```
+
+不带参数打开菜单；`bash bootstrap.sh apply --with-forward` 进入应用向导。旧用法 `bash bootstrap.sh --with-forward` 同样有效。
+
+## 菜单操作
+
+1. 按 `1` 预览或 `2` 配置。省份可输入 `广东 上海` 或 `19,9`。广东城市输入 `广州、深圳` 或 `1 3`；`0` 代表全省。直辖市自动选择全市。
+2. 核对当前 SSH 来源地址，回车默认放行。额外 IPv4 / CIDR 可用空格、逗号、顿号分隔，留空跳过。
+3. 核对地区、去重后的地区网段数和放行项。`b` 返回重选，`q` 取消。预览中按 `d` 查看完整命令。应用需输入大写 `YES`，菜单清除需输入 `CLEAR`，清除会同时删除自定义放行项和恢复服务。
+
+`F`、`P` 只切换本次菜单中后续配置的选项，不立即改动系统。`P` 关闭时跳过写入开机恢复，不会移除已经安装的旧恢复服务。按 `3` 查看当前系统状态。颜色和列数随终端调整；重定向 `bash install.sh dry-run > rules.sh` 只会保存命令，交互提示仍显示在终端。
 
 ## 文件
 
-- `bootstrap.sh`：从 GitHub 下载完整项目并启动安装
-- `install.sh`：服务器上运行的一键脚本
+- `bootstrap.sh`：从自定义 HTTPS 地址或 GitHub 下载项目并启动安装
+- `quick_start.sh`：中文 SSH 菜单
+- `install.sh`：配置向导与命令行管理
 - `data/regions.json`：省市索引
 - `data/regions/*.txt`：本地 CIDR 段
 - `tools/region_tool.py`：本地数据解析和命令生成工具
@@ -98,15 +130,13 @@ sudo bash install.sh apply \
 sudo bash install.sh apply --with-forward
 ```
 
-脚本会直接列出所有省份，例如 `1.北京市`、`19.广东省`。选择省份后会继续列出该省全部城市，例如 `1.广州市`、`3.深圳市`。你可以输入编号，也可以直接输入名称；多个选择用空格、英文逗号、中文逗号或顿号分隔。
-
 查看状态：
 
 ```bash
 sudo bash install.sh status
 ```
 
-清除规则：
+直接清除规则（命令行不再二次确认）：
 
 ```bash
 sudo bash install.sh clear
@@ -156,9 +186,9 @@ sudo bash install.sh apply --no-persist
 
 ## 安全提示
 
-`apply` 会拒绝所有未命中白名单的入站流量，包括 SSH。脚本会检测当前 SSH 客户端 IP，并询问是否加入本次白名单，建议保留默认 `Y`。
+`apply` 会拒绝未命中白名单的新建 IPv4 入站连接，包括 SSH。脚本会检测当前 SSH 客户端 IP，并询问是否加入本次白名单，建议保留默认 `Y`。
 
-脚本运行时不访问外网。若服务器缺少 `iptables` 或 `ipset`，会自动使用系统默认软件源安装依赖。
+地区选择使用本地数据。直接运行 `install.sh apply` 时默认允许自动安装缺少的防火墙依赖；离线使用请设置 `PO0_AUTO_INSTALL=0`。
 
 ## 重新准备本地数据
 

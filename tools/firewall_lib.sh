@@ -69,7 +69,7 @@ po0_collect_cidrs() {
 }
 
 po0_normalize_network() {
-  po0_region_tool normalize-network "$1"
+  po0_region_tool normalize-network -- "$1"
 }
 
 po0_custom_allow_entries() {
@@ -198,6 +198,10 @@ po0_require_commands() {
     fi
   done
   if [[ "${missing}" -ne 0 ]]; then
+    if ! po0_bool_is_true "${PO0_AUTO_INSTALL:-1}"; then
+      echo "已关闭自动联网安装。请离线安装 iptables、ipset，或配置可用软件源后设置 PO0_AUTO_INSTALL=1。" >&2
+      exit 1
+    fi
     po0_install_dependencies || {
       echo "自动安装失败，请检查系统软件源后重试。" >&2
       exit 1
@@ -356,7 +360,8 @@ po0_apply_rules() {
   shift || true
 
   po0_apply_runtime_rules "${client_ip}" "$@"
-  po0_enable_persistence "${client_ip}" "$@" || true
+  echo "运行时规则已应用。" >&2
+  po0_enable_persistence "${client_ip}" "$@"
 }
 
 po0_add_custom_allow() {
@@ -404,7 +409,7 @@ po0_remove_custom_allow() {
 }
 
 po0_list_custom_allow() {
-  echo "== custom allow IP/CIDR =="
+  echo "== 自定义放行 IPv4 / CIDR =="
   if [[ -s "${PO0_CUSTOM_ALLOW_FILE}" ]]; then
     cat "${PO0_CUSTOM_ALLOW_FILE}"
   else
