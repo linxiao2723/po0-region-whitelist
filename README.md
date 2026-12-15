@@ -24,7 +24,17 @@
   › 选择操作：
 ```
 
-## po0：通过非标 HTTPS 端口安装
+## 单文件启动：`./po0`
+
+在有源码的电脑运行 `bash tools/build_po0.sh`，把生成的 `dist/po0` 上传到 HTTPS 文件站。服务器只需首次下载，替换下方地址后执行：
+
+```bash
+curl -q -fsSL --max-redirs 0 'https://files.example.com:2096/po0' -o po0 && chmod +x po0 && ./po0
+```
+
+以后在同一目录执行 `./po0` 即可。单文件包含菜单和地区数据，运行时解压到临时目录，退出时清理。也可以直接运行 `./po0 dry-run` 或 `./po0 status --brief`。需要 Bash、Python 3、tar 和 coreutils；应用规则还需 iptables、ipset。默认不自动安装依赖。
+
+## po0：通过非标 HTTPS 端口安装完整项目
 
 适用于不能直连 GitHub、但可连接自有 HTTPS 文件站的服务器。安装时需要 Bash、curl、tar、Python 3；实际应用规则还需要 `iptables` 和 `ipset`，开机恢复使用 `systemd`。以下以 Debian 12 为例。
 
