@@ -30,7 +30,7 @@ class TerminalTests(unittest.TestCase):
                     "PO0_DEST": tmp,
                     "NO_COLOR": "1",
                     "SSH_CONNECTION": "",
-                    "PO0_INCLUDE_FORWARD": "0",
+                    "PO0_INCLUDE_FORWARD": "tcp",
                     "PO0_PERSIST": "1",
                     **env,
                 },
@@ -70,6 +70,14 @@ class TerminalTests(unittest.TestCase):
         self.assertEqual(rc, 0, ui)
         self.assertIn("已取消", ui)
         self.assertEqual(out, "")
+
+    def test_forward_selection_reaches_preview_and_commands(self):
+        rc, out, ui = self.run_script("quick_start.sh", answers="f\n1\n1\n2\n\nd\n0\n",
+                                      PO0_INCLUDE_FORWARD="0")
+        self.assertEqual(rc, 0, ui)
+        self.assertIn("入站 + TCP 转发", ui.split("3/3")[-1])
+        self.assertIn("-t mangle -I FORWARD 1 -p tcp", out)
+        self.assertNotIn("-I FORWARD 1 -m conntrack", out)
 
     def test_clear_requires_confirmation_in_menu(self):
         rc, out, ui = self.run_script("quick_start.sh", answers="c\n\n0\n")

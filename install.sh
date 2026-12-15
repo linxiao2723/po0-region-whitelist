@@ -11,8 +11,8 @@ po0 省/市白名单一键脚本
 
 用法：
   bash quick_start.sh               打开中文管理菜单
-  bash install.sh apply [--allow-ip IP/CIDR] [--with-forward] [--persist|--no-persist]
-  bash install.sh dry-run [--allow-ip IP/CIDR] [--with-forward]
+  bash install.sh apply [--allow-ip IP/CIDR] [--tcp-forward|--with-forward|--no-forward] [--persist|--no-persist]
+  bash install.sh dry-run [--allow-ip IP/CIDR] [--tcp-forward|--with-forward|--no-forward]
   bash install.sh allow-ip IP/CIDR [IP/CIDR...]
   bash install.sh remove-ip IP/CIDR [IP/CIDR...]
   bash install.sh list-ip
@@ -23,7 +23,7 @@ po0 省/市白名单一键脚本
   apply 会让未命中白名单的所有入站端口全部拒绝。
   --allow-ip 可重复使用，例如：--allow-ip 1.2.3.4 --allow-ip 10.0.0.0/24。
   apply 完成后，也可使用 allow-ip/remove-ip 随时管理自定义放行项。
-  默认只托管 INPUT 链；加上 --with-forward 后会连 FORWARD 一起限制。
+  默认限制本机入站和 TCP 转发；--with-forward 限制所有转发，--no-forward 仅限制本机入站。
   默认会安装开机恢复服务；若只想改当前运行态，可使用 --no-persist。
   建议先运行 dry-run，确认地区和命令后再 apply。
 EOF
@@ -127,6 +127,9 @@ run_apply_or_dry_run() {
     ui_note "地区网段  ${cidr_count} 条（已去重）"
     ui_note "SSH 放行  ${CLIENT_IP:-未单独放行}"
     print_modes
+    if [[ "$(po0_forward_flag)" != --no-forward ]]; then
+      ui_note '转发拦截  丢弃范围内白名单外的新连接（含端口映射）'
+    fi
     ui_rule
     case "${mode}" in
       dry-run)
@@ -143,12 +146,15 @@ run_apply_or_dry_run() {
       apply)
         po0_require_root
         ui_warning '未放行的来源将无法新建 IPv4 入站连接，包括 SSH。'
-        ui_ask '输入 YES 应用 / b 重选 / 回车取消：'
-        case "${REPLY}" in
-          YES) break ;;
-          b|B) continue ;;
-          *) ui_note '已取消。'; return 0 ;;
-        esac ;;
+        while true; do
+          ui_ask '输入大写 YES 应用 / b 重选 / 回车取消：'
+          case "${REPLY}" in
+            YES) break 2 ;;
+            b|B) continue 2 ;;
+            '') ui_note '已取消。'; return 0 ;;
+            *) ui_warning '尚未应用，请输入大写 YES，或回车取消。' ;;
+          esac
+        done ;;
     esac
   done
   po0_require_commands
@@ -158,19 +164,35 @@ run_apply_or_dry_run() {
   fi
 }
 
+show_forward_status() {
+  local counters
+  if ! counters="$(iptables -t mangle -nvxL FORWARD 2>/dev/null)"; then
+    ui_warning '读取转发规则失败。'
+    return
+  fi
+  if [[ "${counters}" == *po0-fwd-tcp* ]]; then
+    ui_done "TCP 转发拦截已启用，已丢弃 $(awk '/po0-fwd-tcp/ {print $1; exit}' <<< "${counters}") 个包"
+  elif [[ "${counters}" == *po0-fwd-all* ]]; then
+    ui_done "全部转发拦截已启用，已丢弃 $(awk '/po0-fwd-all/ {print $1; exit}' <<< "${counters}") 个包"
+  elif iptables -C FORWARD -j "${PO0_CHAIN_NAME}" 2>/dev/null; then
+    ui_note '转发范围  全部协议（旧版规则）'
+  else
+    ui_note '转发范围  未启用'
+  fi
+}
+
 status_rules() {
   po0_require_root
   if [[ "${BRIEF:-0}" == 1 ]]; then
-    local chain header enabled
+    local header enabled
     ui_title '当前 IPv4 规则'
     if command -v iptables >/dev/null; then
-      for chain in INPUT FORWARD; do
-        if iptables -C "${chain}" -j "${PO0_CHAIN_NAME}" 2>/dev/null; then
-          ui_done "${chain} 已接入白名单"
-        else
-          ui_note "${chain} 未检测到白名单跳转"
-        fi
-      done
+      if iptables -C INPUT -j "${PO0_CHAIN_NAME}" 2>/dev/null; then
+        ui_done 'INPUT 已接入白名单'
+      else
+        ui_note 'INPUT 未检测到白名单跳转'
+      fi
+      show_forward_status
     else
       ui_warning '未安装 iptables。'
     fi
@@ -199,6 +221,7 @@ status_rules() {
   echo "== iptables chain: ${PO0_CHAIN_NAME} =="
   if command -v iptables >/dev/null 2>&1; then
     iptables -S "${PO0_CHAIN_NAME}" 2>/dev/null || true
+    show_forward_status
   else
     echo "iptables 未安装"
   fi

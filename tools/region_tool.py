@@ -172,23 +172,46 @@ def render_ipset_restore(
     return "\n".join(lines)
 
 
-def render_iptables_commands(include_forward: bool) -> list[str]:
+def forward_rule(mode: str) -> str:
+    protocol = {"tcp": "-p tcp ", "all": ""}[mode]
+    # A negative match drops only disallowed traffic. Allowed packets still
+    # traverse the host's filter/FORWARD (including Docker's own rules).
+    return (
+        f"{protocol}-m conntrack ! --ctstate ESTABLISHED,RELATED "
+        f"-m set ! --match-set {SET_NAME} src -m comment --comment po0-fwd-{mode} -j DROP"
+    )
+
+
+def render_forward_commands(mode: str) -> list[str]:
+    commands = []
+    if mode != "off":
+        rule = forward_rule(mode)
+        commands.append(
+            f"iptables -t mangle -C FORWARD {rule} 2>/dev/null || "
+            f"iptables -t mangle -I FORWARD 1 {rule}"
+        )
+    for other in ("tcp", "all"):
+        if other != mode:
+            rule = forward_rule(other)
+            commands.append(
+                f"while iptables -t mangle -C FORWARD {rule} 2>/dev/null; "
+                f"do iptables -t mangle -D FORWARD {rule}; done"
+            )
+    # Remove the former filter/FORWARD jump, which shared INPUT's ACCEPT rules.
+    commands.append(
+        f"while iptables -C FORWARD -j {CHAIN_NAME} 2>/dev/null; "
+        f"do iptables -D FORWARD -j {CHAIN_NAME}; done"
+    )
+    return commands
+
+
+def render_iptables_commands(forward: str) -> list[str]:
     commands = [
+        *render_forward_commands(forward),
         f"iptables -N {CHAIN_NAME} 2>/dev/null || true",
         f"iptables -F {CHAIN_NAME}",
         f"iptables -C INPUT -j {CHAIN_NAME} 2>/dev/null || iptables -I INPUT 1 -j {CHAIN_NAME}",
     ]
-    if include_forward:
-        commands.append(
-            f"iptables -C FORWARD -j {CHAIN_NAME} 2>/dev/null || "
-            f"iptables -I FORWARD 1 -j {CHAIN_NAME}"
-        )
-    else:
-        commands.append(
-            f"while iptables -C FORWARD -j {CHAIN_NAME} 2>/dev/null; "
-            f"do iptables -D FORWARD -j {CHAIN_NAME}; done"
-        )
-
     commands.extend(
         [
             f"iptables -A {CHAIN_NAME} -i lo -j ACCEPT",
@@ -203,20 +226,20 @@ def render_iptables_commands(include_forward: bool) -> list[str]:
 def render_apply_script(
     cidrs: list[str],
     client_ip: str = "",
-    include_forward: bool = False,
+    forward: str = "tcp",
     allow_ips: list[str] | None = None,
 ) -> str:
     lines = ["ipset restore <<'__PO0_IPSET__'"]
     lines.extend(render_ipset_restore(cidrs, client_ip, allow_ips).splitlines())
-    lines.extend(["__PO0_IPSET__", *render_iptables_commands(include_forward)])
+    lines.extend(["__PO0_IPSET__", *render_iptables_commands(forward)])
     return "\n".join(lines)
 
 
 def render_clear_commands() -> list[str]:
     commands = [
-        f"while iptables -C {entry_chain} -j {CHAIN_NAME} 2>/dev/null; "
-        f"do iptables -D {entry_chain} -j {CHAIN_NAME}; done"
-        for entry_chain in ("INPUT", "FORWARD")
+        *render_forward_commands("off"),
+        f"while iptables -C INPUT -j {CHAIN_NAME} 2>/dev/null; "
+        f"do iptables -D INPUT -j {CHAIN_NAME}; done",
     ]
     commands.extend(
         [
@@ -313,11 +336,14 @@ def build_parser() -> argparse.ArgumentParser:
     ipset_restore.add_argument("codes", nargs="+")
 
     iptables_commands = subparsers.add_parser("render-iptables")
-    iptables_commands.add_argument("--include-forward", action="store_true")
-
     render_apply = subparsers.add_parser("render-apply")
+    for target in (iptables_commands, render_apply):
+        options = target.add_mutually_exclusive_group()
+        options.add_argument("--include-forward", "--with-forward", dest="forward", action="store_const", const="all")
+        options.add_argument("--no-forward", dest="forward", action="store_const", const="off")
+        options.add_argument("--tcp-forward", dest="forward", action="store_const", const="tcp")
+        target.set_defaults(forward="tcp")
     render_apply.add_argument("--client-ip", default="")
-    render_apply.add_argument("--include-forward", action="store_true")
     render_apply.add_argument("--allow-ip", action="append", default=[])
     render_apply.add_argument("codes", nargs="+")
 
@@ -352,14 +378,14 @@ def main() -> int:
         cidrs = collect_cidrs(metadata, args.data_dir, args.codes)
         print(render_ipset_restore(cidrs, args.client_ip, args.allow_ip))
     elif args.command == "render-iptables":
-        print("\n".join(render_iptables_commands(args.include_forward)))
+        print("\n".join(render_iptables_commands(args.forward)))
     elif args.command == "render-apply":
         cidrs = collect_cidrs(metadata, args.data_dir, args.codes)
         print(
             render_apply_script(
                 cidrs,
                 args.client_ip,
-                args.include_forward,
+                args.forward,
                 args.allow_ip,
             )
         )

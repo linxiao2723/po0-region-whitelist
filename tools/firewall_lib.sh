@@ -7,7 +7,7 @@ REGIONS_JSON="${REGIONS_JSON:-${PO0_ROOT}/data/regions.json}"
 DATA_DIR="${DATA_DIR:-${PO0_ROOT}/data}"
 PO0_CHAIN_NAME="PO0_REGION_WHITELIST"
 PO0_SET_NAME="po0_region_whitelist"
-PO0_INCLUDE_FORWARD="${PO0_INCLUDE_FORWARD:-0}"
+PO0_INCLUDE_FORWARD="${PO0_INCLUDE_FORWARD:-tcp}"
 PO0_PERSIST="${PO0_PERSIST:-1}"
 PO0_STATE_DIR="${PO0_STATE_DIR:-/var/lib/po0_region_whitelist}"
 PO0_RESTORE_SCRIPT="${PO0_STATE_DIR}/restore.sh"
@@ -129,31 +129,25 @@ po0_render_base_ipset_restore() {
   fi
 }
 
-po0_render_iptables_commands() {
-  if po0_bool_is_true "${PO0_INCLUDE_FORWARD}"; then
-    po0_region_tool render-iptables --include-forward
+po0_forward_flag() {
+  if [[ "${PO0_INCLUDE_FORWARD}" == tcp ]]; then
+    echo --tcp-forward
+  elif po0_bool_is_true "${PO0_INCLUDE_FORWARD}"; then
+    echo --with-forward
   else
-    po0_region_tool render-iptables
+    echo --no-forward
   fi
+}
+
+po0_render_iptables_commands() {
+  po0_region_tool render-iptables "$(po0_forward_flag)"
 }
 
 po0_render_apply_commands() {
   local client_ip="${1:-}"
   shift || true
   po0_build_allow_args
-  if po0_bool_is_true "${PO0_INCLUDE_FORWARD}"; then
-    if [[ -n "${client_ip}" ]]; then
-      po0_region_tool render-apply --include-forward --client-ip "${client_ip}" "${PO0_ALLOW_ARGS[@]}" "$@"
-    else
-      po0_region_tool render-apply --include-forward "${PO0_ALLOW_ARGS[@]}" "$@"
-    fi
-  else
-    if [[ -n "${client_ip}" ]]; then
-      po0_region_tool render-apply --client-ip "${client_ip}" "${PO0_ALLOW_ARGS[@]}" "$@"
-    else
-      po0_region_tool render-apply "${PO0_ALLOW_ARGS[@]}" "$@"
-    fi
-  fi
+  po0_region_tool render-apply "$(po0_forward_flag)" --client-ip "${client_ip}" "${PO0_ALLOW_ARGS[@]}" "$@"
 }
 
 po0_render_clear_commands() {

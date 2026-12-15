@@ -47,7 +47,10 @@ ui_ask() {
 
 ui_modes() {
   local scope='仅入站 INPUT' persist='开'
-  if po0_bool_is_true "${PO0_INCLUDE_FORWARD}"; then scope='入站 + 转发'; fi
+  case "$(po0_forward_flag)" in
+    --tcp-forward) scope='入站 + TCP 转发' ;;
+    --with-forward) scope='入站 + 转发（全部协议）' ;;
+  esac
   if ! po0_bool_is_true "${PO0_PERSIST}"; then persist='关'; fi
   ui_note "规则范围  ${scope}"
   if [[ "${persist}" == 关 && -f "${PO0_SERVICE_PATH}" ]]; then
@@ -72,6 +75,7 @@ ui_networks() {
 parse_flags() {
   while [[ "$#" -gt 0 ]]; do
     case "$1" in
+      --tcp-forward) PO0_INCLUDE_FORWARD=tcp ;;
       --with-forward) PO0_INCLUDE_FORWARD=1 ;;
       --no-forward) PO0_INCLUDE_FORWARD=0 ;;
       --persist) PO0_PERSIST=1 ;;

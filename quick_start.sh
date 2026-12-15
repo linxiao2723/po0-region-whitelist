@@ -32,7 +32,7 @@ print_header() {
   ui_note "${ui_accent}[4]${ui_reset} 查看列表"
   ui_note "${ui_accent}[5]${ui_reset} 添加 IP       ${ui_accent}[6]${ui_reset} 移除 IP"
   ui_step '◆' '本次配置选项'
-  ui_note "${ui_accent}[F]${ui_reset} 切换转发      ${ui_accent}[P]${ui_reset} 切换开机恢复"
+  ui_note "${ui_accent}[F]${ui_reset} 转发范围      ${ui_accent}[P]${ui_reset} 切换开机恢复"
   printf '\n' >&2
   ui_rule
   ui_note "${ui_warn}[C] 清除规则${ui_reset}    [H] 帮助    [0] 退出"
@@ -65,8 +65,7 @@ run_menu() {
     ui_read '选择操作：'
     case "${REPLY,,}" in
       1|2)
-        forward=--no-forward persist=--no-persist
-        if po0_bool_is_true "${PO0_INCLUDE_FORWARD}"; then forward=--with-forward; fi
+        forward="$(po0_forward_flag)" persist=--no-persist
         if po0_bool_is_true "${PO0_PERSIST}"; then persist=--persist; fi
         if [[ "${REPLY}" == 1 ]]; then
           run_install preview "${forward}" "${persist}" "${extra[@]}" || ui_warning '预览失败，请检查上方提示。'
@@ -77,7 +76,15 @@ run_menu() {
       4) run_install list-ip || ui_warning '读取失败。' ;;
       5) edit_ips allow-ip || ui_warning '添加未完成。' ;;
       6) edit_ips remove-ip || ui_warning '移除未完成。' ;;
-      f) if po0_bool_is_true "${PO0_INCLUDE_FORWARD}"; then PO0_INCLUDE_FORWARD=0; else PO0_INCLUDE_FORWARD=1; fi ;;
+      f)
+        ui_read '转发范围 [1 仅 TCP / 2 全部协议 / 3 不限制转发 / 回车不改]：'
+        case "${REPLY}" in
+          1) PO0_INCLUDE_FORWARD=tcp ;;
+          2) PO0_INCLUDE_FORWARD=1 ;;
+          3) PO0_INCLUDE_FORWARD=0 ;;
+          '') ;;
+          *) ui_warning '选项无效，未修改转发范围。' ;;
+        esac ;;
       p) if po0_bool_is_true "${PO0_PERSIST}"; then PO0_PERSIST=0; else PO0_PERSIST=1; fi ;;
       c)
         ui_warning '将清除本工具的规则、自定义 IP 和开机恢复服务。'
